@@ -2,6 +2,7 @@
 
 Servidor MCP para Linux que controla o cursor real sem movimento aleatorio.
 Um cursor azul fica visivel no desktop e acompanha somente os comandos do agente.
+O overlay secundario nao acompanha nem responde aos movimentos fisicos do usuario.
 
 ## Executar no desktop
 

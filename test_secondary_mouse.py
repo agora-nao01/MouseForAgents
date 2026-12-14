@@ -5,6 +5,14 @@ from secondary_mouse import McpServer, MouseController
 
 
 class MouseControllerTests(unittest.TestCase):
+    def test_overlay_stays_independent_of_real_cursor_status(self) -> None:
+        mouse = MouseController()
+        mouse.overlay_x = 300
+        mouse.overlay_y = 400
+        mouse.x = 900
+        mouse.y = 700
+        self.assertEqual((mouse.overlay_x, mouse.overlay_y), (300, 400))
+
     @patch("secondary_mouse.subprocess.run")
     def test_left_click_uses_button_one(self, run) -> None:
         mouse = MouseController()

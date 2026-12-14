@@ -25,6 +25,8 @@ class MouseController:
         self.running = True
         self.lock = threading.Lock()
         self.overlay: DesktopOverlay | None = None
+        self.overlay_x = 200
+        self.overlay_y = 200
         self._refresh_screen_size()
 
     def _run(self, *args: str) -> None:
@@ -57,7 +59,11 @@ class MouseController:
                 )
                 self.x = int(values.get("X", self.x))
                 self.y = int(values.get("Y", self.y))
-            except (FileNotFoundError, subprocess.CalledProcessError):
+            except (
+                FileNotFoundError,
+                subprocess.CalledProcessError,
+                subprocess.TimeoutExpired,
+            ):
                 pass
             return {
                 "running": self.running,
@@ -74,14 +80,20 @@ class MouseController:
         with self.lock:
             self._run("mousemove", "--sync", str(x), str(y))
             self.x, self.y = x, y
+            self.overlay_x, self.overlay_y = x, y
         self._show_overlay(x, y)
         return self.status()
 
     def move_relative(self, dx: float, dy: float) -> dict[str, Any]:
         with self.lock:
             self._run("mousemove_relative", "--sync", str(int(dx)), str(int(dy)))
-        self.status()
-        self._show_overlay(self.x, self.y)
+            self.overlay_x = max(
+                0, min(self.screen_width - 38, self.overlay_x + int(dx))
+            )
+            self.overlay_y = max(
+                0, min(self.screen_height - 48, self.overlay_y + int(dy))
+            )
+        self._show_overlay(self.overlay_x, self.overlay_y)
         return self.status()
 
     def click(self, button: int) -> dict[str, Any]:
@@ -89,8 +101,6 @@ class MouseController:
             raise ValueError("button must be 1 (LMB), 2 (RMB), or 3 (middle)")
         with self.lock:
             self._run("click", str(button))
-        self.status()
-        self._show_overlay(self.x, self.y)
         return self.status()
 
     def double_click(self, button: int = 1) -> dict[str, Any]:
@@ -98,8 +108,6 @@ class MouseController:
             raise ValueError("button must be 1 (LMB), 2 (RMB), or 3 (middle)")
         with self.lock:
             self._run("click", "--repeat", "2", "--delay", "70", str(button))
-        self.status()
-        self._show_overlay(self.x, self.y)
         return self.status()
 
     def scroll(self, direction: str, amount: int = 3) -> dict[str, Any]:
@@ -110,8 +118,6 @@ class MouseController:
         button = {"up": 4, "down": 5, "left": 6, "right": 7}[direction]
         with self.lock:
             self._run("click", "--repeat", str(amount), str(button))
-        self.status()
-        self._show_overlay(self.x, self.y)
         return self.status()
 
     def set_overlay(self, overlay: "DesktopOverlay") -> None:
@@ -265,7 +271,7 @@ class DesktopOverlay:
             font=("TkDefaultFont", 7), anchor="n",
         )
         mouse.set_overlay(self)
-        self._sync()
+        self.move(mouse.overlay_x, mouse.overlay_y)
 
     def move(self, x: int, y: int) -> None:
         try:
@@ -277,12 +283,6 @@ class DesktopOverlay:
             )
         except tk.TclError:
             pass
-
-    def _sync(self) -> None:
-        state = self.mouse.status()
-        position = state["position"]
-        self.move(position["x"], position["y"])
-        self.root.after(33, self._sync)
 
     def run(self) -> None:
         self.root.mainloop()
