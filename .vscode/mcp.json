@@ -1,0 +1,11 @@
+{
+  "servers": {
+    "copilot-secondary-mouse": {
+      "type": "stdio",
+      "command": "python3",
+      "args": [
+        "${workspaceFolder}/secondary_mouse.py"
+      ]
+    }
+  }
+}

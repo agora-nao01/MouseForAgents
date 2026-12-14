@@ -12,7 +12,7 @@ import json
 import subprocess
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import tkinter as tk
 from typing import Any
 
 
@@ -24,10 +24,11 @@ class MouseController:
         self.screen_height = 0
         self.running = True
         self.lock = threading.Lock()
+        self.overlay: DesktopOverlay | None = None
         self._refresh_screen_size()
 
     def _run(self, *args: str) -> None:
-        subprocess.run(["xdotool", *args], check=True)
+        subprocess.run(["xdotool", *args], check=True, timeout=0.5)
 
     def _refresh_screen_size(self) -> None:
         try:
@@ -45,7 +46,9 @@ class MouseController:
         with self.lock:
             try:
                 position = subprocess.check_output(
-                    ["xdotool", "getmouselocation", "--shell"], text=True
+                    ["xdotool", "getmouselocation", "--shell"],
+                    text=True,
+                    timeout=0.25,
                 )
                 values = dict(
                     line.split("=", 1)
@@ -71,11 +74,14 @@ class MouseController:
         with self.lock:
             self._run("mousemove", "--sync", str(x), str(y))
             self.x, self.y = x, y
+        self._show_overlay(x, y)
         return self.status()
 
     def move_relative(self, dx: float, dy: float) -> dict[str, Any]:
         with self.lock:
             self._run("mousemove_relative", "--sync", str(int(dx)), str(int(dy)))
+        self.status()
+        self._show_overlay(self.x, self.y)
         return self.status()
 
     def click(self, button: int) -> dict[str, Any]:
@@ -83,6 +89,8 @@ class MouseController:
             raise ValueError("button must be 1 (LMB), 2 (RMB), or 3 (middle)")
         with self.lock:
             self._run("click", str(button))
+        self.status()
+        self._show_overlay(self.x, self.y)
         return self.status()
 
     def double_click(self, button: int = 1) -> dict[str, Any]:
@@ -90,6 +98,8 @@ class MouseController:
             raise ValueError("button must be 1 (LMB), 2 (RMB), or 3 (middle)")
         with self.lock:
             self._run("click", "--repeat", "2", "--delay", "70", str(button))
+        self.status()
+        self._show_overlay(self.x, self.y)
         return self.status()
 
     def scroll(self, direction: str, amount: int = 3) -> dict[str, Any]:
@@ -100,7 +110,16 @@ class MouseController:
         button = {"up": 4, "down": 5, "left": 6, "right": 7}[direction]
         with self.lock:
             self._run("click", "--repeat", str(amount), str(button))
+        self.status()
+        self._show_overlay(self.x, self.y)
         return self.status()
+
+    def set_overlay(self, overlay: "DesktopOverlay") -> None:
+        self.overlay = overlay
+
+    def _show_overlay(self, x: int, y: int) -> None:
+        if self.overlay is not None:
+            self.overlay.move(x, y)
 
 
 class McpServer:
@@ -216,58 +235,91 @@ class McpServer:
                 )), flush=True)
 
 
-class BridgeHandler(BaseHTTPRequestHandler):
-    server: "MouseBridgeServer"
-
-    def _json(self, status: int, value: dict[str, Any]) -> None:
-        body = json.dumps(value).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_OPTIONS(self) -> None:
-        self._json(204, {})
-
-    def do_GET(self) -> None:
-        if self.path == "/status":
-            self._json(200, self.server.mouse.status())
-        else:
-            self._json(404, {"error": "Not found"})
-
-    def do_POST(self) -> None:
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            body = json.loads(self.rfile.read(length) or b"{}")
-            mcp = McpServer(self.server.mouse)
-            result = mcp.call_tool(body.get("tool", ""), body.get("arguments", {}))
-            self._json(200, result)
-        except (json.JSONDecodeError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
-            self._json(400, {"error": str(exc)})
-
-    def log_message(self, format: str, *args: Any) -> None:
-        return
-
-
-class MouseBridgeServer(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def __init__(self, address: tuple[str, int], mouse: MouseController) -> None:
-        super().__init__(address, BridgeHandler)
+class DesktopOverlay:
+    def __init__(self, mouse: MouseController) -> None:
         self.mouse = mouse
+        self.root = tk.Tk()
+        self.root.title("Copilot Secondary Mouse")
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", True)
+        self.root.geometry("38x48+0+0")
+
+        transparent = "#010203"
+        self.root.configure(bg=transparent)
+        try:
+            self.root.attributes("-transparentcolor", transparent)
+        except tk.TclError:
+            pass
+
+        self.canvas = tk.Canvas(
+            self.root, width=38, height=48, highlightthickness=0,
+            bg=transparent, bd=0,
+        )
+        self.canvas.pack()
+        self.pointer = self.canvas.create_polygon(
+            5, 3, 5, 38, 14, 30, 21, 44, 27, 41,
+            20, 27, 32, 27, fill="#53b9ff", outline="white", width=2,
+        )
+        self.status = self.canvas.create_text(
+            19, 47, text="COPILOT", fill="#53b9ff",
+            font=("TkDefaultFont", 7), anchor="n",
+        )
+        mouse.set_overlay(self)
+        self._sync()
+
+    def move(self, x: int, y: int) -> None:
+        try:
+            self.root.after_idle(
+                lambda: self.root.geometry(
+                    f"+{max(0, min(self.mouse.screen_width - 38, x))}"
+                    f"+{max(0, min(self.mouse.screen_height - 48, y))}"
+                )
+            )
+        except tk.TclError:
+            pass
+
+    def _sync(self) -> None:
+        state = self.mouse.status()
+        position = state["position"]
+        self.move(position["x"], position["y"])
+        self.root.after(33, self._sync)
+
+    def run(self) -> None:
+        self.root.mainloop()
+
+
+def mouse_width() -> int:
+    try:
+        size = subprocess.check_output(
+            ["xdotool", "getdisplaygeometry"], text=True, timeout=0.25
+        ).strip().split()
+        return int(size[0]) if len(size) == 2 else 1920
+    except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return 1920
+
+
+def mouse_height() -> int:
+    try:
+        size = subprocess.check_output(
+            ["xdotool", "getdisplaygeometry"], text=True, timeout=0.25
+        ).strip().split()
+        return int(size[1]) if len(size) == 2 else 1080
+    except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return 1080
 
 
 def main() -> int:
     mouse = MouseController()
-    if "--bridge" in sys.argv:
-        server = MouseBridgeServer(("127.0.0.1", 8765), mouse)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-
-    McpServer(mouse).serve()
+    if "--headless" not in sys.argv:
+        try:
+            overlay = DesktopOverlay(mouse)
+            threading.Thread(target=McpServer(mouse).serve, daemon=True).start()
+            overlay.run()
+        except tk.TclError as exc:
+            print(f"Desktop unavailable: {exc}", file=sys.stderr)
+            McpServer(mouse).serve()
+    else:
+        McpServer(mouse).serve()
     return 0
 
 

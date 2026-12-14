@@ -1,22 +1,25 @@
 # Secondary Mouse MCP
 
 Servidor MCP para Linux que controla o cursor real sem movimento aleatorio.
-O movimento e as acoes acontecem somente quando uma ferramenta MCP e chamada.
+Um cursor azul fica visivel no desktop e acompanha somente os comandos do agente.
 
-## Executar o servidor MCP
+## Executar no desktop
 
 ```bash
 sudo apt install xdotool
 python3 secondary_mouse.py
 ```
 
-## Executar com ponte para GitHub Pages
+## Copilot
+
+O arquivo `.vscode/mcp.json` registra o servidor MCP `copilot-secondary-mouse`.
+Abra o workspace no VS Code com suporte ao MCP e aproxime os arquivos MCP.
+
+Para testes sem interface grafica:
 
 ```bash
-python3 secondary_mouse.py --bridge
+python3 secondary_mouse.py --headless
 ```
-
-A ponte HTTP local aceita chamadas em `http://127.0.0.1:8765`.
 
 ## Ferramentas MCP
 
@@ -29,7 +32,3 @@ A ponte HTTP local aceita chamadas em `http://127.0.0.1:8765`.
 - `mouse_double_click` - `button`: 1, 2 ou 3
 - `mouse_scroll` - `direction`: up/down/left/right, `amount`
 
-## GitHub Pages
-
-O conteudo em `docs/` usa a ponte local e pode ser publicado pela Actions.
-O repositorio deve estar conectado ao GitHub e usar `main` como branch principal.
