@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import os
 from typing import Any
 
 
@@ -78,22 +79,58 @@ class MouseController:
         x = max(0, min(self.screen_width - 1, int(x)))
         y = max(0, min(self.screen_height - 1, int(y)))
         with self.lock:
+            original = self._cursor_position()
             self._run("mousemove", "--sync", str(x), str(y))
-            self.x, self.y = x, y
             self.overlay_x, self.overlay_y = x, y
-        self._show_overlay(x, y)
+            self._restore_cursor(original)
         return self.status()
 
     def move_relative(self, dx: float, dy: float) -> dict[str, Any]:
         with self.lock:
-            self._run("mousemove_relative", "--sync", str(int(dx)), str(int(dy)))
-            self.overlay_x = max(
-                0, min(self.screen_width - 38, self.overlay_x + int(dx))
+            original = self._cursor_position()
+            target_x = max(0, min(self.screen_width - 1, original[0] + int(dx)))
+            target_y = max(0, min(self.screen_height - 1, original[1] + int(dy)))
+            self._run("mousemove", "--sync", str(target_x), str(target_y))
+            self.overlay_x = max(0, min(self.screen_width - 38, target_x))
+            self.overlay_y = max(0, min(self.screen_height - 48, target_y))
+            self._restore_cursor(original)
+        return self.status()
+
+    def _cursor_position(self) -> tuple[int, int]:
+        try:
+            position = subprocess.check_output(
+                ["xdotool", "getmouselocation", "--shell"],
+                text=True,
+                timeout=0.25,
             )
-            self.overlay_y = max(
-                0, min(self.screen_height - 48, self.overlay_y + int(dy))
+            values = dict(
+                line.split("=", 1)
+                for line in position.strip().splitlines()
+                if "=" in line
             )
-        self._show_overlay(self.overlay_x, self.overlay_y)
+            return int(values.get("X", 0)), int(values.get("Y", 0))
+        except (
+            FileNotFoundError,
+            subprocess.CalledProcessError,
+            subprocess.TimeoutExpired,
+            ValueError,
+        ):
+            return self.x, self.y
+
+    def _restore_cursor(self, position: tuple[int, int]) -> None:
+        self._run("mousemove", "--sync", str(position[0]), str(position[1]))
+
+    def click_at(self, x: float, y: float, button: int = 1) -> dict[str, Any]:
+        if button not in (1, 2, 3):
+            raise ValueError("button must be 1 (LMB), 2 (RMB), or 3 (middle)")
+        x = max(0, min(self.screen_width - 1, int(x)))
+        y = max(0, min(self.screen_height - 1, int(y)))
+        with self.lock:
+            original = self._cursor_position()
+            self._run("mousemove", "--sync", str(x), str(y))
+            self._run("click", str(button))
+            self._restore_cursor(original)
+            self.overlay_x, self.overlay_y = x, y
         return self.status()
 
     def click(self, button: int) -> dict[str, Any]:
@@ -160,6 +197,16 @@ class McpServer:
              "inputSchema": position_schema},
             {"name": "mouse_move_relative", "description": "Move the real cursor by a relative offset.",
              "inputSchema": position_schema},
+            {"name": "mouse_click_at", "description": "Move briefly to coordinates, click, and restore the user's cursor.",
+             "inputSchema": {
+                 "type": "object",
+                 "properties": {
+                     "x": {"type": "number"},
+                     "y": {"type": "number"},
+                     "button": {"type": "integer", "enum": [1, 2, 3], "default": 1},
+                 },
+                 "required": ["x", "y"],
+             }},
             {"name": "mouse_lmb", "description": "Click the left mouse button once.",
              "inputSchema": {"type": "object", "properties": {}}},
             {"name": "mouse_rmb", "description": "Click the right mouse button once.",
@@ -184,6 +231,12 @@ class McpServer:
             return self.mouse.move_to(float(arguments["x"]), float(arguments["y"]))
         if name == "mouse_move_relative":
             return self.mouse.move_relative(float(arguments["x"]), float(arguments["y"]))
+        if name == "mouse_click_at":
+            return self.mouse.click_at(
+                float(arguments["x"]),
+                float(arguments["y"]),
+                int(arguments.get("button", 1)),
+            )
         if name == "mouse_lmb":
             return self.mouse.click(1)
         if name == "mouse_rmb":
@@ -308,9 +361,50 @@ def mouse_height() -> int:
         return 1080
 
 
+def cleanup_ghost_windows() -> None:
+    try:
+        window_ids = subprocess.check_output(
+            ["xdotool", "search", "--name", "Copilot Secondary Mouse"],
+            text=True,
+            timeout=0.25,
+            stderr=subprocess.DEVNULL,
+        ).split()
+        for window_id in window_ids:
+            subprocess.run(
+                ["xdotool", "windowclose", window_id],
+                timeout=0.25,
+                stderr=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+            )
+    except (
+        FileNotFoundError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+    ):
+        pass
+
+    own_pid = os.getpid()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        pid = int(entry)
+        if pid == own_pid:
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as file:
+                command = file.read().replace(b"\0", b" ").decode(
+                    "utf-8", "replace"
+                )
+            if "secondary_mouse.py" in command and "--bridge" in command:
+                os.kill(pid, 15)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            pass
+
+
 def main() -> int:
+    cleanup_ghost_windows()
     mouse = MouseController()
-    if "--headless" not in sys.argv:
+    if "--overlay" in sys.argv:
         try:
             overlay = DesktopOverlay(mouse)
             threading.Thread(target=McpServer(mouse).serve, daemon=True).start()

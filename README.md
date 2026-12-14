@@ -8,7 +8,7 @@ O overlay secundario nao acompanha nem responde aos movimentos fisicos do usuari
 
 ```bash
 sudo apt install xdotool
-python3 secondary_mouse.py
+python3 secondary_mouse.py --overlay
 ```
 
 ## Copilot
@@ -27,6 +27,7 @@ python3 secondary_mouse.py --headless
 - `mouse_status`
 - `mouse_move_to` - `x`, `y`
 - `mouse_move_relative` - `x`, `y`
+- `mouse_click_at` - `x`, `y`, `button`
 - `mouse_lmb`
 - `mouse_rmb`
 - `mouse_middle`

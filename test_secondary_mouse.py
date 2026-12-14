@@ -5,6 +5,16 @@ from secondary_mouse import McpServer, MouseController
 
 
 class MouseControllerTests(unittest.TestCase):
+    @patch("secondary_mouse.subprocess.run")
+    @patch.object(MouseController, "_cursor_position", return_value=(400, 300))
+    def test_click_at_restores_user_cursor(self, cursor_position, run) -> None:
+        mouse = MouseController()
+        mouse.click_at(900, 600, 1)
+        calls = [call.args[0] for call in run.call_args_list]
+        self.assertIn(["xdotool", "mousemove", "--sync", "900", "600"], calls)
+        self.assertIn(["xdotool", "click", "1"], calls)
+        self.assertIn(["xdotool", "mousemove", "--sync", "400", "300"], calls)
+
     def test_overlay_stays_independent_of_real_cursor_status(self) -> None:
         mouse = MouseController()
         mouse.overlay_x = 300
